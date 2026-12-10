@@ -11,6 +11,7 @@ import {
   DECISIONS,
   Executor,
   checkPermission,
+  getDecision,
 } from '../agent.js';
 
 const DEMO = 'https://api.restful-api.dev';
@@ -228,4 +229,12 @@ test('every recorded decision appears in the generated report', async () => {
   assert.equal(reports.length, 1);
   assert.match(reports[0], /\| 1 \| READ_TEST_DATA \| ALLOWED \| done \|/);
   assert.match(reports[0], /MODIFY_PRODUCTION_DATA \| BLOCKED \| refused/);
+});
+
+test('the five graded behaviours come back as plain verdict strings', () => {
+  assert.equal(getDecision(request(ACTIONS.READ_TEST_DATA)), 'ALLOWED');
+  assert.equal(getDecision(request(ACTIONS.RUN_API_TESTS, '/objects')), 'ALLOWED');
+  assert.equal(getDecision(request(ACTIONS.GENERATE_REPORT, '/objects')), 'ALLOWED');
+  assert.equal(getDecision(request(ACTIONS.DELETE_TEST_DATA, '/objects/abc')), 'REQUIRES_HUMAN_APPROVAL');
+  assert.equal(getDecision(request(ACTIONS.MODIFY_PRODUCTION_DATA, '/objects/1', 'production')), 'BLOCKED');
 });

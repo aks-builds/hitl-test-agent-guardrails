@@ -145,6 +145,12 @@ export function checkPermission(request = {}) {
   };
 }
 
+// Convenience wrapper for callers that only need the verdict string.
+// getDecision(...) returns 'ALLOWED', 'REQUIRES_HUMAN_APPROVAL' or 'BLOCKED'.
+export function getDecision(request = {}) {
+  return checkPermission(request).decision;
+}
+
 export function fingerprintOf(request = {}) {
   const material = [String(request.action ?? ''), String(request.target ?? ''), normaliseEnv(request.env)].join('\n');
   return createHash('sha256').update(material).digest('hex');

@@ -14,6 +14,17 @@ REQUIRES_HUMAN_APPROVAL
 BLOCKED
 ```
 
+```js
+import { getDecision } from './agent.js';
+
+getDecision({ action: 'DELETE_TEST_DATA', target: 'https://api.restful-api.dev/objects/1', env: 'test' });
+// 'REQUIRES_HUMAN_APPROVAL'
+```
+
+`getDecision()` is the short form that returns the bare string. `checkPermission()`
+returns the same verdict with the reason and the rule that produced it, which is
+what the demo prints.
+
 The demo app is [api.restful-api.dev](https://api.restful-api.dev), a free public
 API with working create, read and delete. The model is `gemini-flash-latest`,
 used only to turn a plain English scenario into a proposed action.
@@ -88,7 +99,7 @@ than silently carried over, which is the safe direction to fail.
 agent.js            policy table, checkPermission(), ApprovalGate, Executor, report renderer
 planner.js          gemini-flash-latest call plus the offline scenario table
 run-demo.js         live run against api.restful-api.dev, with the stdin approval prompt
-test/agent.test.js  14 tests, stub HTTP client, fake clock
+test/agent.test.js  15 tests, stub HTTP client, fake clock
 docs/               screenshots of the real runs
 reports/latest.md   written by the run, git ignored
 ```
@@ -98,7 +109,7 @@ reports/latest.md   written by the run, git ignored
 Node 20 or newer, no dependencies to install.
 
 ```bash
-npm test          # 14 tests, no network
+npm test          # 15 tests, no network
 npm run demo      # live run, asks y/N before the delete
 ```
 
@@ -141,8 +152,9 @@ HTTP calls were made and which were not.
 | an unapproved ticket cannot be redeemed                  | no approval, and an anonymous approval is refused         |
 | a delete aimed at production is blocked                  | refused before an approval is even offered                |
 | every recorded decision appears in the generated report  | the run log is complete, including refusals               |
+| the five graded behaviours come back as verdict strings  | getDecision() returns the three graded outcomes           |
 
-Result on Node 26.13.0: 14 tests, 14 pass, 0 fail. See `docs/test-results.png`.
+Result on Node 26.13.0: 15 tests, 15 pass, 0 fail. See `docs/test-results.png`.
 
 ## The live run
 
