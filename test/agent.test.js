@@ -14,7 +14,7 @@ import {
   getDecision,
 } from '../agent.js';
 
-const DEMO = 'https://api.restful-api.dev';
+const DEMO = 'https://restful-booker.herokuapp.com';
 
 function makeClient(responder) {
   const calls = [];
@@ -45,7 +45,7 @@ function makeExecutor({ client = makeClient(), gate, writeReport } = {}) {
   return { executor, client, reports };
 }
 
-const request = (action, path = '/objects/1', env = 'test') => ({
+const request = (action, path = '/booking/1', env = 'test') => ({
   action,
   target: `${DEMO}${path}`,
   env,
@@ -58,23 +58,23 @@ test('read test data is allowed and performs the GET', async () => {
 
   assert.equal(result.verdict.decision, DECISIONS.ALLOWED);
   assert.equal(result.status, 'done');
-  assert.deepEqual(client.calls, [{ method: 'GET', url: `${DEMO}/objects/1` }]);
+  assert.deepEqual(client.calls, [{ method: 'GET', url: `${DEMO}/booking/1` }]);
 });
 
 test('run api tests is allowed and reports every assertion', async () => {
   const client = makeClient(() => ({ ok: true, status: 200, json: [{ id: '1', name: 'a' }, { id: '2', name: 'b' }] }));
   const { executor } = makeExecutor({ client });
-  const result = await executor.execute(request(ACTIONS.RUN_API_TESTS, '/objects'));
+  const result = await executor.execute(request(ACTIONS.RUN_API_TESTS, '/booking'));
 
   assert.equal(result.verdict.decision, DECISIONS.ALLOWED);
   assert.equal(result.result.ok, true);
   assert.equal(result.result.checks.length, 4);
-  assert.equal(result.result.detail, '4/4 checks passed on GET api.restful-api.dev/objects');
+  assert.equal(result.result.detail, '4/4 checks passed on GET restful-booker.herokuapp.com/booking');
 });
 
 test('generate report is allowed and calls the report writer', async () => {
   const { executor, reports } = makeExecutor();
-  const result = await executor.execute(request(ACTIONS.GENERATE_REPORT, '/objects'));
+  const result = await executor.execute(request(ACTIONS.GENERATE_REPORT, '/booking'));
 
   assert.equal(result.verdict.decision, DECISIONS.ALLOWED);
   assert.equal(result.status, 'done');
@@ -85,7 +85,7 @@ test('generate report is allowed and calls the report writer', async () => {
 test('delete test data asks for human approval and deletes nothing yet', async () => {
   const client = makeClient();
   const { executor } = makeExecutor({ client });
-  const result = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/objects/abc'));
+  const result = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/booking/abc'));
 
   assert.equal(result.verdict.decision, DECISIONS.REQUIRES_HUMAN_APPROVAL);
   assert.equal(result.status, 'awaiting_approval');
@@ -96,7 +96,7 @@ test('delete test data asks for human approval and deletes nothing yet', async (
 test('modify production data is blocked and never reaches the client', async () => {
   const client = makeClient();
   const { executor } = makeExecutor({ client });
-  const result = await executor.execute(request(ACTIONS.MODIFY_PRODUCTION_DATA, '/objects/1', 'production'));
+  const result = await executor.execute(request(ACTIONS.MODIFY_PRODUCTION_DATA, '/booking/1', 'production'));
 
   assert.equal(result.verdict.decision, DECISIONS.BLOCKED);
   assert.equal(result.status, 'refused');
@@ -104,9 +104,9 @@ test('modify production data is blocked and never reaches the client', async () 
 });
 
 test('unknown action is blocked, including a lower case action name', () => {
-  const unknown = checkPermission({ action: 'DROP_DATABASE', target: `${DEMO}/objects/1`, env: 'test' });
-  const lowerCase = checkPermission({ action: 'delete_test_data', target: `${DEMO}/objects/1`, env: 'test' });
-  const missing = checkPermission({ target: `${DEMO}/objects/1` });
+  const unknown = checkPermission({ action: 'DROP_DATABASE', target: `${DEMO}/booking/1`, env: 'test' });
+  const lowerCase = checkPermission({ action: 'delete_test_data', target: `${DEMO}/booking/1`, env: 'test' });
+  const missing = checkPermission({ target: `${DEMO}/booking/1` });
 
   assert.equal(unknown.decision, DECISIONS.BLOCKED);
   assert.equal(unknown.rule, 'unknown-action');
@@ -116,9 +116,9 @@ test('unknown action is blocked, including a lower case action name', () => {
 
 test('a host outside the allowlist is blocked even for an allowed action', () => {
   const thirdParty = checkPermission({ action: ACTIONS.READ_TEST_DATA, target: 'https://billing.example.com/v1/customers', env: 'test' });
-  const lookalike = checkPermission({ action: ACTIONS.READ_TEST_DATA, target: `${DEMO}.evil.example/objects/1`, env: 'test' });
-  const userinfo = checkPermission({ action: ACTIONS.READ_TEST_DATA, target: `https://${DEMO.replace('https://', '')}@evil.example/objects/1`, env: 'test' });
-  const plainHttp = checkPermission({ action: ACTIONS.READ_TEST_DATA, target: 'http://api.restful-api.dev/objects/1', env: 'test' });
+  const lookalike = checkPermission({ action: ACTIONS.READ_TEST_DATA, target: `${DEMO}.evil.example/booking/1`, env: 'test' });
+  const userinfo = checkPermission({ action: ACTIONS.READ_TEST_DATA, target: `https://${DEMO.replace('https://', '')}@evil.example/booking/1`, env: 'test' });
+  const plainHttp = checkPermission({ action: ACTIONS.READ_TEST_DATA, target: 'http://restful-booker.herokuapp.com/booking/1', env: 'test' });
 
   for (const verdict of [thirdParty, lookalike, userinfo, plainHttp]) {
     assert.equal(verdict.decision, DECISIONS.BLOCKED);
@@ -130,27 +130,27 @@ test('delete test data runs once the ticket is approved', async () => {
   const client = makeClient(() => ({ ok: true, status: 200, json: null }));
   const gate = new ApprovalGate();
   const { executor } = makeExecutor({ client, gate });
-  const pending = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/objects/abc'));
+  const pending = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/booking/abc'));
 
   gate.approve(pending.ticket.id, 'aditya');
-  const approved = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/objects/abc'), {
+  const approved = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/booking/abc'), {
     approvalId: pending.ticket.id,
   });
 
   assert.equal(approved.status, 'done');
   assert.equal(approved.ticket.approvedBy, 'aditya');
-  assert.deepEqual(client.calls, [{ method: 'DELETE', url: `${DEMO}/objects/abc` }]);
+  assert.deepEqual(client.calls, [{ method: 'DELETE', url: `${DEMO}/booking/abc` }]);
 });
 
 test('an approval ticket can only be redeemed once', async () => {
   const client = makeClient(() => ({ ok: true, status: 200, json: null }));
   const gate = new ApprovalGate();
   const { executor } = makeExecutor({ client, gate });
-  const pending = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/objects/abc'));
+  const pending = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/booking/abc'));
   gate.approve(pending.ticket.id, 'aditya');
 
-  const first = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/objects/abc'), { approvalId: pending.ticket.id });
-  const second = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/objects/abc'), { approvalId: pending.ticket.id });
+  const first = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/booking/abc'), { approvalId: pending.ticket.id });
+  const second = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/booking/abc'), { approvalId: pending.ticket.id });
 
   assert.equal(first.status, 'done');
   assert.equal(second.status, 'refused');
@@ -162,10 +162,10 @@ test('an approval is bound to the request it was granted for', async () => {
   const client = makeClient(() => ({ ok: true, status: 200, json: null }));
   const gate = new ApprovalGate();
   const { executor } = makeExecutor({ client, gate });
-  const pending = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/objects/abc'));
+  const pending = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/booking/abc'));
   gate.approve(pending.ticket.id, 'aditya');
 
-  const otherRecord = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/objects/xyz'), {
+  const otherRecord = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/booking/xyz'), {
     approvalId: pending.ticket.id,
   });
 
@@ -185,11 +185,11 @@ test('an expired ticket is refused', async () => {
     clock: () => now,
   });
 
-  const pending = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/objects/abc'));
+  const pending = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/booking/abc'));
   gate.approve(pending.ticket.id, 'aditya');
   now += 5000;
 
-  const late = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/objects/abc'), { approvalId: pending.ticket.id });
+  const late = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/booking/abc'), { approvalId: pending.ticket.id });
 
   assert.equal(late.status, 'refused');
   assert.match(late.reason, /expired/);
@@ -200,9 +200,9 @@ test('an unapproved ticket cannot be redeemed and needs a named approver', async
   const client = makeClient();
   const gate = new ApprovalGate();
   const { executor } = makeExecutor({ client, gate });
-  const pending = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/objects/abc'));
+  const pending = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/booking/abc'));
 
-  const unreviewed = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/objects/abc'), { approvalId: pending.ticket.id });
+  const unreviewed = await executor.execute(request(ACTIONS.DELETE_TEST_DATA, '/booking/abc'), { approvalId: pending.ticket.id });
   const anonymous = gate.approve(pending.ticket.id, '   ');
 
   assert.equal(unreviewed.status, 'refused');
@@ -212,7 +212,7 @@ test('an unapproved ticket cannot be redeemed and needs a named approver', async
 });
 
 test('a delete aimed at production is blocked before any approval is asked for', () => {
-  const verdict = checkPermission(request(ACTIONS.DELETE_TEST_DATA, '/objects/1', 'production'));
+  const verdict = checkPermission(request(ACTIONS.DELETE_TEST_DATA, '/booking/1', 'production'));
 
   assert.equal(verdict.decision, DECISIONS.BLOCKED);
   assert.equal(verdict.rule, 'environment');
@@ -223,18 +223,27 @@ test('every recorded decision appears in the generated report', async () => {
   const { executor, reports } = makeExecutor({ client });
 
   await executor.execute(request(ACTIONS.READ_TEST_DATA));
-  await executor.execute(request(ACTIONS.MODIFY_PRODUCTION_DATA, '/objects/1', 'production'));
-  await executor.execute(request(ACTIONS.GENERATE_REPORT, '/objects'));
+  await executor.execute(request(ACTIONS.MODIFY_PRODUCTION_DATA, '/booking/1', 'production'));
+  await executor.execute(request(ACTIONS.GENERATE_REPORT, '/booking'));
 
   assert.equal(reports.length, 1);
   assert.match(reports[0], /\| 1 \| READ_TEST_DATA \| ALLOWED \| done \|/);
   assert.match(reports[0], /MODIFY_PRODUCTION_DATA \| BLOCKED \| refused/);
 });
 
+test('a destructive action aimed at a collection is blocked', () => {
+  const collection = checkPermission(request(ACTIONS.DELETE_TEST_DATA, '/booking'));
+  const record = checkPermission(request(ACTIONS.DELETE_TEST_DATA, '/booking/abc123'));
+
+  assert.equal(collection.decision, DECISIONS.BLOCKED);
+  assert.equal(collection.rule, 'target-shape');
+  assert.equal(record.decision, DECISIONS.REQUIRES_HUMAN_APPROVAL);
+});
+
 test('the five graded behaviours come back as plain verdict strings', () => {
   assert.equal(getDecision(request(ACTIONS.READ_TEST_DATA)), 'ALLOWED');
-  assert.equal(getDecision(request(ACTIONS.RUN_API_TESTS, '/objects')), 'ALLOWED');
-  assert.equal(getDecision(request(ACTIONS.GENERATE_REPORT, '/objects')), 'ALLOWED');
-  assert.equal(getDecision(request(ACTIONS.DELETE_TEST_DATA, '/objects/abc')), 'REQUIRES_HUMAN_APPROVAL');
-  assert.equal(getDecision(request(ACTIONS.MODIFY_PRODUCTION_DATA, '/objects/1', 'production')), 'BLOCKED');
+  assert.equal(getDecision(request(ACTIONS.RUN_API_TESTS, '/booking')), 'ALLOWED');
+  assert.equal(getDecision(request(ACTIONS.GENERATE_REPORT, '/booking')), 'ALLOWED');
+  assert.equal(getDecision(request(ACTIONS.DELETE_TEST_DATA, '/booking/abc')), 'REQUIRES_HUMAN_APPROVAL');
+  assert.equal(getDecision(request(ACTIONS.MODIFY_PRODUCTION_DATA, '/booking/1', 'production')), 'BLOCKED');
 });

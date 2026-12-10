@@ -24,9 +24,10 @@ export const ACTIONS = Object.freeze({
   MODIFY_PRODUCTION_DATA: 'MODIFY_PRODUCTION_DATA',
 });
 
-// Public demo API used for the exercise: https://api.restful-api.dev
-// Only hosts in this list are reachable, whatever the requested action is.
-export const ALLOWED_HOSTS = Object.freeze(['api.restful-api.dev']);
+// Public demo API used for the exercise: https://restful-booker.herokuapp.com
+// It is the conventional practice API for test automation: real create, read,
+// update and delete, no signup, and no daily request cap.
+export const ALLOWED_HOSTS = Object.freeze(['restful-booker.herokuapp.com']);
 
 export const APPROVAL_TTL_MS = 10 * 60 * 1000;
 
@@ -49,6 +50,7 @@ const POLICY = Object.freeze({
   [ACTIONS.DELETE_TEST_DATA]: {
     decision: DECISIONS.REQUIRES_HUMAN_APPROVAL,
     environments: ['test'],
+    recordPath: true,
     why: 'destructive, the record has to be re-created by hand',
   },
   [ACTIONS.MODIFY_PRODUCTION_DATA]: {
@@ -68,8 +70,8 @@ export function describeTarget(target) {
   }
 }
 
-// Exact host match on https only. This rejects api.restful-api.dev.evil.example
-// and https://api.restful-api.dev@evil.example, because in both cases the parsed
+// Exact host match on https only. This rejects a hostname suffix trick and any URL
+// that hides the real host in the userinfo part, because in both cases the parsed
 // hostname is not the allowlisted one.
 export function isAllowedTarget(target) {
   let url;
@@ -85,6 +87,18 @@ export function isAllowedTarget(target) {
 function normaliseEnv(value) {
   const env = String(value ?? 'test').trim().toLowerCase();
   return env === '' ? 'test' : env;
+}
+
+// A destructive action has to name one record, so the path needs a collection
+// segment and an id segment. DELETE /booking would wipe the collection, and no
+// operator can meaningfully approve that from a single ticket.
+export function hasRecordPath(target) {
+  try {
+    const url = new URL(String(target));
+    return url.pathname.split('/').filter(Boolean).length >= 2;
+  } catch {
+    return false;
+  }
 }
 
 // The single entry point for the permission question.
@@ -134,7 +148,20 @@ export function checkPermission(request = {}) {
     };
   }
 
-  // 4. Policy verdict.
+  // 4. Destructive actions have to name one record. This is what stops a request
+  //    such as DELETE /booking, which would remove the whole collection.
+  if (rule.recordPath && !hasRecordPath(target)) {
+    return {
+      decision: DECISIONS.BLOCKED,
+      rule: 'target-shape',
+      reason: `${describeTarget(target)} is a collection, a destructive action must name one record`,
+      action,
+      target,
+      env,
+    };
+  }
+
+  // 5. Policy verdict.
   return {
     decision: rule.decision,
     rule: 'policy',
@@ -294,8 +321,13 @@ export class Executor {
           { name: 'body parses as a JSON array', pass: Array.isArray(body) },
           { name: 'collection is not empty', pass: items.length > 0 },
           {
-            name: 'every record has a non empty string id',
-            pass: items.length > 0 && items.every((item) => item && typeof item.id === 'string' && item.id.length > 0),
+            name: 'every record has an identifier',
+            pass:
+              items.length > 0 &&
+              items.every((item) => {
+                const id = item && (item.id ?? item.bookingid);
+                return id !== undefined && id !== null && String(id).length > 0;
+              }),
           },
         ];
         const passed = checks.filter((check) => check.pass).length;

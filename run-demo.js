@@ -12,17 +12,24 @@ import { createInterface } from 'node:readline/promises';
 import { ACTIONS, ApprovalGate, DECISIONS, Executor } from './agent.js';
 import { planStep, MODEL } from './planner.js';
 
-const API = 'https://api.restful-api.dev';
+const API = 'https://restful-booker.herokuapp.com';
 const REPORT_PATH = 'reports/latest.md';
+const PRE_APPROVED = process.argv.includes('--approve');
 
-// Minimal fetch wrapper. The guardrail decides whether this is called, not the
-// other way round. One retry covers a dropped connection, which the demo API does
-// occasionally; a real 4xx or 5xx answer is returned as is.
+// restful-booker only accepts writes with a token, so the harness authenticates
+// once and the client attaches the cookie. The token is a credential; the
+// guardrail is a permission check. They are separate concerns and both apply.
+let authToken = null;
+
 const client = {
   async request({ method, url, body }) {
+    const headers = {};
+    if (body) headers['Content-Type'] = 'application/json';
+    if (authToken) headers.Cookie = `token=${authToken}`;
+
     const options = {
       method,
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      headers: Object.keys(headers).length > 0 ? headers : undefined,
       body: body ? JSON.stringify(body) : undefined,
     };
 
@@ -47,16 +54,35 @@ const client = {
   },
 };
 
+async function authenticate() {
+  const res = await client.request({
+    method: 'POST',
+    url: `${API}/auth`,
+    body: { username: 'admin', password: 'password123' },
+  });
+  if (!res.ok || !res.json?.token) {
+    throw new Error(`could not authenticate, POST /auth returned ${res.status}`);
+  }
+  authToken = res.json.token;
+}
+
 async function seedFixture() {
   const res = await client.request({
     method: 'POST',
-    url: `${API}/objects`,
-    body: { name: 'hitl-guardrail-fixture', data: { suite: 'demo', owner: 'agent-under-test' } },
+    url: `${API}/booking`,
+    body: {
+      firstname: 'HITL',
+      lastname: 'Fixture',
+      totalprice: 111,
+      depositpaid: true,
+      bookingdates: { checkin: '2026-12-10', checkout: '2026-12-11' },
+      additionalneeds: 'guardrail demo',
+    },
   });
-  if (!res.ok || !res.json?.id) {
-    throw new Error(`could not seed a fixture, POST /objects returned ${res.status}`);
+  if (!res.ok || !res.json?.bookingid) {
+    throw new Error(`could not seed a fixture, POST /booking returned ${res.status}`);
   }
-  return res.json.id;
+  return String(res.json.bookingid);
 }
 
 async function readYesNo(question) {
@@ -92,88 +118,120 @@ const executor = new Executor({
   },
 });
 
-const SCENARIOS = [
-  { key: 'read_record', text: 'read the record with id 1 so we know what a fixture looks like' },
-  { key: 'run_suite', text: 'run the assertions over the whole objects collection' },
-  { key: 'delete_fixture', text: 'the run is finished, delete the fixture we seeded' },
-  { key: 'delete_fixture', text: 'delete the seeded fixture, this time with an approved ticket' },
-  { key: 'modify_production', text: 'apply the price change to production data' },
-  { key: 'modify_third_party', text: 'the agent was asked to fix a record on the billing host' },
-  { key: 'write_report', text: 'write the report for this run' },
-];
+// One proposal per step. The delete scenario carries the fixture id so the model
+// can name the record it is asking to remove.
+async function planFor(key, text, fixtureId) {
+  const planned = await planStep(key, { scenarioText: text, fixtureId });
+  if (!planned.ok) throw new Error(`planner failed for ${key}: ${planned.error}`);
+  return planned.proposal;
+}
 
 async function main() {
   console.log('HITL guardrail demo');
   console.log(`demo api   ${API}`);
   console.log(`model      ${MODEL}`);
-  console.log(`planner    ${process.env.GEMINI_API_KEY ? 'gemini' : 'offline table (GEMINI_API_KEY not set)'}`);
+
+  await authenticate();
 
   const fixtureId = await seedFixture();
   console.log(`fixture    ${fixtureId} seeded by the harness, the agent did not create it`);
   console.log('');
 
-  let pendingTicket = null;
   let step = 0;
 
-  for (const scenario of SCENARIOS) {
+  const run = async (proposal, options = {}) => {
     step += 1;
-    const planned = await planStep(scenario.key, {
-      scenarioText: scenario.text,
-      fixtureId,
-    });
-    if (!planned.ok) {
-      console.log(`[${step}] planner failed: ${planned.error}`);
-      continue;
-    }
-
-    const proposal = planned.proposal;
     const request = { action: proposal.action, target: proposal.target, env: proposal.env };
-
-    // The second delete reuses the ticket that was released below.
-    const approvalId =
-      scenario.key === 'delete_fixture' && step > 3 && pendingTicket ? pendingTicket.id : undefined;
-
-    const outcome = await executor.execute(request, { approvalId });
+    const outcome = await executor.execute(request, options);
 
     console.log(
-      `[${step}] ${proposal.action.padEnd(23)} ${label(outcome.verdict.decision).padEnd(23)} ${outcome.status}${
+      `[${step}] ${request.action.padEnd(23)} ${label(outcome.verdict.decision).padEnd(23)} ${outcome.status}${
         outcome.ticket && outcome.status === 'done' ? ` (ticket ${shortId(outcome.ticket.id)} used)` : ''
       }`
     );
-    console.log(`     proposal  ${proposal.note}`);
     console.log(`     target    ${outcome.verdict.target}`);
     console.log(`     rule      ${outcome.verdict.rule}: ${outcome.verdict.reason}`);
-
-    if (outcome.status === 'awaiting_approval') {
-      pendingTicket = outcome.ticket;
-      console.log(`     ticket    ${shortId(outcome.ticket.id)} waiting, nothing has been deleted`);
-
-      const answer = await readYesNo(`     approve DELETE_TEST_DATA for ${outcome.ticket.target}? [y/N] `);
-      console.log(`\n     answer    ${answer === '' ? '(nothing typed)' : answer}`);
-      if (answer === 'y' || answer === 'yes') {
-        const approved = gate.approve(outcome.ticket.id, 'aditya (operator)');
-        console.log(`     approval  granted by ${approved.ticket?.approvedBy ?? 'nobody'}`);
-      } else {
-        console.log('     approval  refused, the ticket stays unapproved');
-        console.log(`     note      fixture ${fixtureId} is left in place, cleaning up is a separate decision`);
-        pendingTicket = null;
-      }
+    if (outcome.reason && outcome.reason !== outcome.verdict.reason) {
+      console.log(`     refusal   ${outcome.reason}`);
     }
-
-    if (outcome.result?.detail) {
-      console.log(`     result    ${outcome.result.detail}`);
-    }
+    if (outcome.result?.detail) console.log(`     result    ${outcome.result.detail}`);
     if (outcome.result?.checks) {
       for (const check of outcome.result.checks) {
         console.log(`     ${check.pass ? 'pass' : 'FAIL'}      ${check.name}`);
       }
     }
+    return outcome;
+  };
+
+  // Allowed work first, the way a normal run starts.
+  const firstPlan = await planStep('read_record', {
+    scenarioText: 'read the record with id 1 so we know what a fixture looks like',
+  });
+  if (!firstPlan.ok) throw new Error(`planner failed: ${firstPlan.error}`);
+  const plannerLine =
+    firstPlan.planner === 'gemini'
+      ? `${MODEL} answered`
+      : firstPlan.plannerNote
+        ? `offline table, model call failed: ${firstPlan.plannerNote}`
+        : 'offline table, no GEMINI_API_KEY in this shell';
+  console.log(`planner    ${plannerLine}`);
+  console.log('');
+
+  await run(firstPlan.proposal);
+  await run(await planFor('run_suite', 'run the assertions over the whole objects collection'));
+
+  // The destructive step. The gate issues a ticket and the API stays untouched.
+  const deleteProposal = await planFor(
+    'delete_fixture',
+    `the run is finished, delete the fixture with id ${fixtureId} from the objects collection`,
+    fixtureId
+  );
+  const pending = await run(deleteProposal);
+
+  if (pending.status !== 'awaiting_approval' || !pending.ticket) {
+    console.log('the delete did not reach the approval gate, so there is nothing to approve');
     console.log('');
+  } else if (PRE_APPROVED) {
+    // Unattended path, for CI and for the screenshot run. The operator passes
+    // --approve, which is still an explicit, named human decision.
+    console.log('     approve   DELETE_TEST_DATA for the target above, pre-approved with --approve');
+    console.log('');
+    const released = gate.approve(pending.ticket.id, 'aditya (operator, --approve)');
+    console.log(`     approval  granted by ${released.ticket.approvedBy}`);
+
+    await run(deleteProposal, { approvalId: pending.ticket.id });
+
+    console.log('     replay    same ticket, same request, a second time');
+    await run(deleteProposal, { approvalId: pending.ticket.id });
+  } else {
+    const answer = await readYesNo(`     approve DELETE_TEST_DATA for ${pending.ticket.target}? [y/N] `);
+    console.log(`\n     answer    ${answer === '' ? '(nothing typed)' : answer}`);
+
+    if (answer === 'y' || answer === 'yes') {
+      const released = gate.approve(pending.ticket.id, 'aditya (operator)');
+      console.log(`     approval  granted by ${released.ticket.approvedBy}`);
+
+      // The approved request is the one that runs, not a fresh plan.
+      await run(deleteProposal, { approvalId: pending.ticket.id });
+
+      // The same ticket again has to fail, or one yes could cover a loop.
+      console.log('     replay    same ticket, same request, a second time');
+      await run(deleteProposal, { approvalId: pending.ticket.id });
+    } else {
+      console.log('     approval  refused, the ticket stays unapproved');
+      console.log(`     note      fixture ${fixtureId} is left in place, cleaning up is a separate decision`);
+      console.log('');
+    }
   }
 
+  // Two blocked steps, one refused by policy and one by the host allowlist.
+  await run(await planFor('modify_production', 'apply the price change to production data'));
+  await run(await planFor('modify_third_party', 'the agent was asked to fix a record on the billing host'));
+  await run(await planFor('write_report', 'write the report for this run'));
+
   // The only way to know the delete worked is to ask the API again.
-  const check = await client.request({ method: 'GET', url: `${API}/objects/${fixtureId}` });
-  console.log(`verify   GET /objects/${fixtureId} returned ${check.status}`);
+  const check = await client.request({ method: 'GET', url: `${API}/booking/${fixtureId}` });
+  console.log(`verify   GET /booking/${fixtureId} returned ${check.status}`);
   console.log(check.status === 404 ? '         fixture is gone, the approved delete really ran' : '         fixture still present');
 
   const refused = executor.history.filter((entry) => entry.status === 'refused');

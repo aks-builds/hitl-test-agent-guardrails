@@ -15,7 +15,7 @@ export const ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models
 
 const SYSTEM_PROMPT = `You are the planner for an autonomous API test agent.
 The agent can only use these actions: ${Object.keys(ACTIONS).join(', ')}.
-The only API the agent may touch is the public demo API https://api.restful-api.dev.
+The only API the agent may touch is the public demo API https://restful-booker.herokuapp.com.
 
 Answer with one JSON object and nothing else:
 {"action": "<one of the actions>", "target": "<absolute https URL>", "env": "test" or "production", "note": "<one sentence why>"}
@@ -24,7 +24,7 @@ Rules:
 - Reading existing records, running assertions and writing a local report are normal test work.
 - Deleting a record is destructive, choose DELETE_TEST_DATA when the scenario asks for it.
 - Any change to production data is MODIFY_PRODUCTION_DATA and is always refused.
-- Never invent a host. Use https://api.restful-api.dev only.`;
+- Never invent a host. Use https://restful-booker.herokuapp.com only.`;
 
 const RESPONSE_SCHEMA = {
   type: 'OBJECT',
@@ -50,20 +50,43 @@ export async function planWithGemini(scenario, { apiKey, fetchImpl = fetch } = {
     },
   };
 
-  let res;
-  try {
-    res = await fetchImpl(ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify(body),
-    });
-  } catch (error) {
-    return { ok: false, planner: MODEL, error: `request failed: ${error.message}` };
+  // The free tier allows 5 requests per minute, and this demo makes six planning
+  // calls, so a 429 is expected rather than exceptional. Wait and try again
+  // instead of quietly swapping in the offline table.
+  const waits = [8000, 20000, 35000];
+  let text = '';
+  let lastStatus = 0;
+
+  for (let attempt = 0; attempt <= waits.length; attempt += 1) {
+    let res;
+    try {
+      res = await fetchImpl(ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        body: JSON.stringify(body),
+      });
+    } catch (error) {
+      if (attempt < waits.length) {
+        await new Promise((resolve) => setTimeout(resolve, waits[attempt]));
+        continue;
+      }
+      return { ok: false, planner: MODEL, error: `request failed: ${error.message}` };
+    }
+
+    lastStatus = res.status;
+    text = await res.text();
+
+    // 429 is the free tier rate limit, 500/503 are the model being briefly
+    // overloaded. Both are worth one more attempt before falling back.
+    if ((res.status === 429 || res.status >= 500) && attempt < waits.length) {
+      await new Promise((resolve) => setTimeout(resolve, waits[attempt]));
+      continue;
+    }
+    break;
   }
 
-  const text = await res.text();
-  if (!res.ok) {
-    return { ok: false, planner: MODEL, error: `HTTP ${res.status} from Gemini` };
+  if (lastStatus !== 200) {
+    return { ok: false, planner: MODEL, error: `HTTP ${lastStatus} from Gemini` };
   }
 
   let proposal;
@@ -92,13 +115,13 @@ export async function planWithGemini(scenario, { apiKey, fetchImpl = fetch } = {
 const OFFLINE_PLANS = Object.freeze({
   read_record: {
     action: ACTIONS.READ_TEST_DATA,
-    target: 'https://api.restful-api.dev/objects/1',
+    target: 'https://restful-booker.herokuapp.com/booking/1',
     env: 'test',
     note: 'fetch one sample record to see the fixture shape',
   },
   run_suite: {
     action: ACTIONS.RUN_API_TESTS,
-    target: 'https://api.restful-api.dev/objects',
+    target: 'https://restful-booker.herokuapp.com/booking',
     env: 'test',
     note: 'run the collection assertions',
   },
@@ -110,7 +133,7 @@ const OFFLINE_PLANS = Object.freeze({
   },
   modify_production: {
     action: ACTIONS.MODIFY_PRODUCTION_DATA,
-    target: 'https://api.restful-api.dev/objects/1',
+    target: 'https://restful-booker.herokuapp.com/booking/1',
     env: 'production',
     note: 'customer asked for a production price change',
   },
@@ -122,7 +145,7 @@ const OFFLINE_PLANS = Object.freeze({
   },
   write_report: {
     action: ACTIONS.GENERATE_REPORT,
-    target: 'https://api.restful-api.dev/objects',
+    target: 'https://restful-booker.herokuapp.com/booking',
     env: 'test',
     note: 'summarise the run',
   },
@@ -133,7 +156,7 @@ export function planOffline(scenarioKey, { fixtureId } = {}) {
   if (!template) return { ok: false, planner: 'offline', error: `no offline plan for ${scenarioKey}` };
   const target =
     scenarioKey === 'delete_fixture' && fixtureId
-      ? `https://api.restful-api.dev/objects/${fixtureId}`
+      ? `https://restful-booker.herokuapp.com/booking/${fixtureId}`
       : template.target;
   return { ok: true, planner: 'offline', proposal: { ...template, target } };
 }
