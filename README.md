@@ -154,7 +154,10 @@ HTTP calls were made and which were not.
 | every recorded decision appears in the generated report  | the run log is complete, including refusals               |
 | the five graded behaviours come back as verdict strings  | getDecision() returns the three graded outcomes           |
 
-Result on Node 26.13.0: 15 tests, 15 pass, 0 fail. See `docs/test-results.png`.
+Result on Node 26.13.0: 15 tests, 15 pass, 0 fail. The same suite passes on
+Node 20.20.2, which is the oldest version `package.json` accepts.
+
+![Test run in the terminal](docs/test-results.png)
 
 ## The live run
 
@@ -188,7 +191,10 @@ Runs with `n` at the prompt behave as expected: nothing is deleted, the fixture 
 left in place and the script says so. Cleaning it up is then a separate decision,
 not something the agent does quietly at the end.
 
-Screenshots: `docs/test-results.png` and `docs/demo-run.png`.
+Screenshots: `docs/test-results.png` and `docs/demo-run.png`, both taken from real
+runs of the commands above.
+
+![Live demo run against api.restful-api.dev](docs/demo-run.png)
 
 ## Limits worth stating
 
