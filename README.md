@@ -95,7 +95,7 @@ reports/latest.md   written by the run, git ignored
 
 ## Running it
 
-Node 18 or newer, no dependencies to install.
+Node 20 or newer, no dependencies to install.
 
 ```bash
 npm test          # 14 tests, no network
