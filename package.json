@@ -1,0 +1,14 @@
+{
+  "name": "hitl-test-agent-guardrails",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Human approval gate for an autonomous API test agent, built on a public demo API",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test",
+    "demo": "node run-demo.js"
+  }
+}
